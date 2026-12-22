@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Local SDR captures and test outputs
+captures/
+test_out/
+*.cu8
+*.iq
+*.npz
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/

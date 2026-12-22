@@ -1,0 +1,5 @@
+# Core DSP and online spectral integration
+numpy>=1.24
+
+# Offline spectrum/waterfall plotting (optional on headless capture-only Pis)
+matplotlib>=3.7
