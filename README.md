@@ -13,6 +13,8 @@ RAL-Station/
 ├── docs/
 │   ├── CAPTURA_SDR.md        # Guía detallada de instalación, disco externo y captura
 │   └── lecciones/            # Lecciones de radioastronomía, SDR, I/Q, RF e H I (01–06)
+├── experiments/
+│   └── 610mhz_helix/         # Guía y scripts paso a paso para pruebas en 610 MHz
 └── sdr_capture/
     ├── __init__.py
     ├── presets.py            # Presets configurados para el hardware de la estación
@@ -100,3 +102,4 @@ En campo (usando siempre **ganancia manual fija**, sin `auto`), por conmutación
 - [Inventario de Hardware](HARDWARE_INVENTORY.md)
 - [Guía de Captura SDR y Procesamiento Espectral](docs/CAPTURA_SDR.md)
 - [Lecciones de Radioastronomía y SDR](docs/lecciones/README.md)
+- [Experimentos y Scripts de Campo](experiments/README.md)

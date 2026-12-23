@@ -320,6 +320,8 @@ class MonitorState:
         self.stderr_lines: deque[str] = deque(maxlen=10)
         self.stream_error: str | None = None
         self.stream_ended = False
+        self.reconnecting = False
+        self.reconnect_attempt = 0
 
     def update_batch(
         self,
@@ -341,6 +343,10 @@ class MonitorState:
             self.total_frames += n_frames
             self.samples_processed += num_samples
             self.last_batch_monotonic = time.monotonic()
+            self.reconnecting = False
+            self.reconnect_attempt = 0
+            self.stream_error = None
+            self.stream_ended = False
             if self.paused:
                 self.revision += 1
                 return
@@ -397,6 +403,8 @@ class MonitorState:
             self.stderr_lines.clear()
             self.stream_error = None
             self.stream_ended = False
+            self.reconnecting = False
+            self.reconnect_attempt = 0
             self.revision += 1
 
     def toggle_mode(self) -> str:
@@ -435,6 +443,11 @@ class MonitorState:
         with self.lock:
             return self.stream_ended
 
+    def is_reconnecting(self) -> bool:
+        """Return True while the stream supervisor is retrying after a USB drop."""
+        with self.lock:
+            return self.reconnecting
+
     def last_stderr_line(self) -> str | None:
         """Return the most recent stderr line emitted by rtl_sdr, if any."""
         with self.lock:
@@ -453,9 +466,24 @@ class MonitorState:
         """Mark acquisition stream as ended with optional diagnostic message."""
         with self.lock:
             self.stream_ended = True
+            self.reconnecting = False
             if error_msg:
                 self.stream_error = error_msg
             self.revision += 1
+
+    def set_reconnecting(self, status_msg: str, attempt: int) -> None:
+        """Record an active auto-reconnect backoff state after USB disconnect."""
+        with self.lock:
+            self.reconnecting = True
+            self.reconnect_attempt = attempt
+            self.stream_ended = False
+            self.stream_error = status_msg
+            self.revision += 1
+
+    def get_total_frames(self) -> int:
+        """Return total frames processed since last reconfigure."""
+        with self.lock:
+            return self.total_frames
 
     def snapshot_for_ui(self, max_wf_rows: int = 0) -> dict[str, object]:
         """Return a minimal thread-safe snapshot of state needed to draw one frame."""
@@ -494,6 +522,8 @@ class MonitorState:
                 "stderr_lines": list(self.stderr_lines),
                 "stream_error": self.stream_error,
                 "stream_ended": self.stream_ended,
+                "reconnecting": self.reconnecting,
+                "reconnect_attempt": self.reconnect_attempt,
             }
 
     def snapshot_for_save(self) -> dict[str, object]:
@@ -1046,82 +1076,38 @@ def init_colors() -> tuple[dict[str, int], list[int]]:
 
 
 class StreamController:
-    """Lifecycle manager for restarting rtl_sdr or simulated workers safely."""
+    """Lifecycle manager for restarting rtl_sdr or simulated workers with auto-reconnect."""
 
-    def __init__(self, state: MonitorState) -> None:
+    def __init__(self, state: MonitorState, auto_reconnect: bool = True) -> None:
         self.state = state
+        self.auto_reconnect = auto_reconnect
+        self._proc_lock = threading.Lock()
         self._shutting_down = threading.Event()
         self._worker_stop_event = threading.Event()
         self._proc: subprocess.Popen[bytes] | None = None
         self._stderr_thread: threading.Thread | None = None
         self._reader_thread: threading.Thread | None = None
 
-    def start(self, config: dict[str, object]) -> None:
-        """Start acquisition (and rtl_sdr subprocess when not simulated)."""
-        self._shutting_down = threading.Event()
-        self._worker_stop_event = threading.Event()
-        proc: subprocess.Popen[bytes] | None = None
-        stderr_thread: threading.Thread | None = None
-
-        if not config["simulate"]:
-            cmd = build_rtl_sdr_command(
-                device=int(config["device"]),
-                center_freq_hz=int(config["center_freq_hz"]),
-                sample_rate_hz=int(config["sample_rate_hz"]),
-                gain_arg=str(config["gain_arg"]),
-                ppm=int(config["ppm"]),
-                bias_tee=bool(config["bias_tee"]),
-            )
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=int(config["batch_frames"]) * int(config["fft_size"]) * 2,
-            )
-            if proc.stderr is not None:
-                stderr_thread = threading.Thread(
-                    target=stderr_drain_worker,
-                    args=(proc.stderr, self.state, self._worker_stop_event),
-                    daemon=True,
-                )
-                stderr_thread.start()
-
-        reader_thread = threading.Thread(
-            target=acquisition_worker,
-            args=(
-                self.state,
-                self._worker_stop_event,
-                self._shutting_down,
-                dict(config),
-                proc,
-            ),
-            daemon=True,
-        )
-        self._proc = proc
-        self._stderr_thread = stderr_thread
-        self._reader_thread = reader_thread
-        reader_thread.start()
-
-    def stop(self) -> None:
-        """Stop active workers and subprocess cleanly without pipe deadlocks."""
-        self._shutting_down.set()
-        proc = self._proc
+    def _cleanup_proc(
+        self,
+        proc: subprocess.Popen[bytes] | None,
+        stderr_thread: threading.Thread | None,
+        local_stop: threading.Event | None = None,
+    ) -> None:
         if proc is not None:
             if proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
-                    self._worker_stop_event.set()
+                    if local_stop is not None:
+                        local_stop.set()
                     proc.kill()
                     proc.wait(timeout=1.0)
-
-        self._worker_stop_event.set()
-        if self._reader_thread is not None:
-            self._reader_thread.join(timeout=2.0)
-        if self._stderr_thread is not None:
-            self._stderr_thread.join(timeout=1.0)
-
+        if local_stop is not None:
+            local_stop.set()
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1.0)
         if proc is not None:
             for pipe in (proc.stdout, proc.stderr):
                 if pipe is not None:
@@ -1130,9 +1116,136 @@ class StreamController:
                     except OSError:
                         pass
 
-        self._proc = None
-        self._reader_thread = None
-        self._stderr_thread = None
+    def _supervisor_worker(self, config: dict[str, object]) -> None:
+        """Keep rtl_sdr connected by retrying with exponential backoff on USB drops."""
+        allow_reconnect = bool(config.get("auto_reconnect", self.auto_reconnect))
+        attempt = 0
+
+        while not self._shutting_down.is_set() and not self._worker_stop_event.is_set():
+            proc: subprocess.Popen[bytes] | None = None
+            stderr_thread: threading.Thread | None = None
+            local_stop = threading.Event()
+            frames_before = self.state.get_total_frames()
+
+            try:
+                cmd = build_rtl_sdr_command(
+                    device=int(config["device"]),
+                    center_freq_hz=int(config["center_freq_hz"]),
+                    sample_rate_hz=int(config["sample_rate_hz"]),
+                    gain_arg=str(config["gain_arg"]),
+                    ppm=int(config["ppm"]),
+                    bias_tee=bool(config["bias_tee"]),
+                )
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    bufsize=int(config["batch_frames"]) * int(config["fft_size"]) * 2,
+                )
+                with self._proc_lock:
+                    self._proc = proc
+                    self._stderr_thread = None
+
+                if proc.stderr is not None:
+                    stderr_thread = threading.Thread(
+                        target=stderr_drain_worker,
+                        args=(proc.stderr, self.state, local_stop),
+                        daemon=True,
+                    )
+                    with self._proc_lock:
+                        self._stderr_thread = stderr_thread
+                    stderr_thread.start()
+
+                acquisition_worker(
+                    self.state,
+                    self._worker_stop_event,
+                    self._shutting_down,
+                    config,
+                    proc,
+                )
+            except OSError as exc:
+                self.state.push_stderr(f"Failed to launch rtl_sdr: {exc}")
+            finally:
+                self._cleanup_proc(proc, stderr_thread, local_stop)
+                with self._proc_lock:
+                    self._proc = None
+                    self._stderr_thread = None
+
+            if self._shutting_down.is_set() or self._worker_stop_event.is_set():
+                break
+
+            if self.state.get_total_frames() > frames_before:
+                attempt = 0
+
+            if not allow_reconnect:
+                break
+
+            attempt += 1
+            backoff_s = min(5.0, 1.0 * (2 ** min(attempt - 1, 3)))
+            self.state.set_reconnecting(
+                f"SDR desconectado. Reintentando en {backoff_s:.0f}s (intento #{attempt})...",
+                attempt=attempt,
+            )
+            if self._worker_stop_event.wait(backoff_s):
+                break
+
+    def start(self, config: dict[str, object]) -> None:
+        """Start acquisition (and auto-reconnecting rtl_sdr supervisor when live)."""
+        self._shutting_down = threading.Event()
+        self._worker_stop_event = threading.Event()
+        cfg_copy = dict(config)
+
+        if cfg_copy["simulate"]:
+            reader_thread = threading.Thread(
+                target=acquisition_worker,
+                args=(
+                    self.state,
+                    self._worker_stop_event,
+                    self._shutting_down,
+                    cfg_copy,
+                    None,
+                ),
+                daemon=True,
+            )
+        else:
+            reader_thread = threading.Thread(
+                target=self._supervisor_worker,
+                args=(cfg_copy,),
+                daemon=True,
+            )
+
+        with self._proc_lock:
+            self._proc = None
+            self._stderr_thread = None
+            self._reader_thread = reader_thread
+        reader_thread.start()
+
+    def stop(self) -> None:
+        """Stop active workers, reconnect backoff, and subprocess without deadlocks."""
+        self._shutting_down.set()
+        self._worker_stop_event.set()
+        with self._proc_lock:
+            proc = self._proc
+            reader_thread = self._reader_thread
+            stderr_thread = self._stderr_thread
+
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=1.0)
+
+        if reader_thread is not None:
+            reader_thread.join(timeout=2.5)
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1.0)
+
+        with self._proc_lock:
+            self._proc = None
+            self._reader_thread = None
+            self._stderr_thread = None
 
     def restart(self, new_config: dict[str, object]) -> None:
         """Stop current stream, let USB settle, reconfigure state, and start."""
@@ -1410,7 +1523,7 @@ def run_curses_ui(
         diffs = format_pending_changes(
             active_config, draft_config, active_preset, draft_preset
         )
-        if not diffs and not state.is_stream_ended():
+        if not diffs and not state.is_stream_ended() and not state.is_reconnecting():
             toast_msg = "No hay cambios pendientes para aplicar."
             toast_until = time.monotonic() + 2.5
             force_redraw = True
@@ -1554,7 +1667,12 @@ def run_curses_ui(
                 preset_label = (
                     active_preset.name if active_preset is not None else "custom"
                 )
-                src_label = "SIMULADO" if active_config["simulate"] else "EN VIVO"
+                if active_config["simulate"]:
+                    src_label = "SIMULADO"
+                elif snap["reconnecting"] or snap["stream_ended"]:
+                    src_label = "DESCONECTADO"
+                else:
+                    src_label = "EN VIVO"
                 bias_label = "  |  BiasT: ON" if active_config["bias_tee"] else ""
                 ppm_val = int(active_config["ppm"])
                 ppm_str = f"  |  PPM: {ppm_val}" if ppm_val != 0 else ""
@@ -1611,6 +1729,29 @@ def run_curses_ui(
                         rpi_compact,
                         colors.get(rpi_sev, colors["dim"]),
                     )
+                    sdr_x = len(row1) + len(rpi_compact)
+                else:
+                    sdr_x = len(row1)
+
+                if not active_config["simulate"]:
+                    if snap["reconnecting"] or snap["stream_ended"]:
+                        safe_addstr(
+                            stdscr,
+                            1,
+                            sdr_x,
+                            " | SDR: DESCONECTADO!",
+                            colors["err"] | curses.A_REVERSE,
+                        )
+                    elif int(snap["total_frames"]) == 0:
+                        safe_addstr(
+                            stdscr,
+                            1,
+                            sdr_x,
+                            " | SDR: CONECTANDO...",
+                            colors["warn"],
+                        )
+                    else:
+                        safe_addstr(stdscr, 1, sdr_x, " | SDR: OK", colors["ok"])
 
                 active_psd_sum = snap["active_psd_sum"]
                 active_frames = int(snap["active_frames"])
@@ -1948,6 +2089,11 @@ def run_curses_ui(
                     footer_text = f" {edit_prompt}{''.join(edit_buf)}"
                     safe_addstr(stdscr, ui_bar_y, 0, footer_text, colors["warn"])
                     edit_cursor_x = min(max(0, max_x - 2), len(footer_text))
+                elif snap["reconnecting"]:
+                    footer_text = (
+                        f" {snap['stream_error']}  |  [Enter] Reconectar ya  [Q] Salir"
+                    )
+                    safe_addstr(stdscr, ui_bar_y, 0, footer_text, colors["warn"])
                 elif snap["stream_error"] and snap["stream_ended"]:
                     footer_text = (
                         f" ERROR: {snap['stream_error']}  |  [Enter] Reintentar  [Q] Salir"
@@ -2359,6 +2505,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional OFF-source observation directory containing observation.npz to pre-load bandpass calibration.",
     )
     parser.add_argument(
+        "--no-reconnect",
+        action="store_true",
+        help="Disable automatic rtl_sdr reconnection after USB disconnects.",
+    )
+    parser.add_argument(
         "--simulate",
         action="store_true",
         help="Run with synthesized radiometer I/Q data without RTL-SDR hardware.",
@@ -2440,6 +2591,7 @@ def resolve_monitor_config(
         "ema_alpha": float(args.ema_alpha),
         "bias_tee": bool(args.bias_tee),
         "remove_dc": not bool(args.no_remove_dc),
+        "auto_reconnect": not bool(args.no_reconnect),
         "simulate": bool(args.simulate),
     }
     return config, preset

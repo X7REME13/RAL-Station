@@ -280,6 +280,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Also save raw interleaved uint8 I/Q bytes to raw_iq.cu8.",
     )
     parser.add_argument(
+        "--max-reconnects",
+        type=int,
+        default=5,
+        help="Maximum automatic rtl_sdr reconnect attempts after USB drops (default: 5; 0 disables).",
+    )
+    parser.add_argument(
         "--simulate",
         action="store_true",
         help="Synthesize realistic cu8 radiometer data offline without RTL-SDR hardware.",
@@ -344,6 +350,10 @@ def resolve_config(args: argparse.Namespace) -> tuple[dict[str, object], Capture
         raise ValueError(f"--interval must be positive, got {interval_s}.")
     if args.batch_frames < 1:
         raise ValueError(f"--batch-frames must be >= 1, got {args.batch_frames}.")
+    if args.max_reconnects < 0:
+        raise ValueError(
+            f"--max-reconnects must be >= 0, got {args.max_reconnects}."
+        )
 
     if (
         preset is not None
@@ -374,6 +384,7 @@ def resolve_config(args: argparse.Namespace) -> tuple[dict[str, object], Capture
         "bias_tee": bool(args.bias_tee),
         "remove_dc": not bool(args.no_remove_dc),
         "save_iq": bool(args.save_iq),
+        "max_reconnects": int(args.max_reconnects),
         "simulate": bool(args.simulate),
     }
     return config, preset
@@ -389,6 +400,7 @@ def write_outputs(
     ended_iso: str,
     samples_processed: int,
     aborted_early: bool,
+    reconnect_count: int = 0,
 ) -> None:
     """Persist CSV, NPZ, and JSON metadata artifacts into run_dir."""
     freqs_hz = np.asarray(result["freqs_hz"], dtype=np.float64)
@@ -450,6 +462,7 @@ def write_outputs(
             "radiometer_sigma_rel": result["radiometer_sigma_rel"],
             "clip_fraction": result["clip_fraction"],
             "waterfall_rows": int(waterfall_linear.shape[0]),
+            "reconnect_count": reconnect_count,
         },
         "files": {
             "csv": "spectrum.csv",
@@ -565,6 +578,49 @@ def main(argv: list[str] | None = None) -> int:
     proc: subprocess.Popen[bytes] | None = None
     rng = np.random.default_rng()
     last_progress_print = time.monotonic()
+    max_reconnects = int(config.get("max_reconnects", 5))
+    reconnect_count = 0
+
+    def _stop_proc(active_proc: subprocess.Popen[bytes] | None) -> None:
+        if active_proc is None:
+            return
+        if active_proc.stdout is not None:
+            try:
+                active_proc.stdout.close()
+            except OSError:
+                pass
+        if active_proc.poll() is None:
+            active_proc.terminate()
+            try:
+                active_proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                active_proc.kill()
+                active_proc.wait()
+
+    def _spawn_rtl_sdr() -> subprocess.Popen[bytes]:
+        cmd = build_rtl_sdr_command(
+            device=int(config["device"]),
+            center_freq_hz=center_freq_hz,
+            sample_rate_hz=sample_rate_hz,
+            gain_arg=str(config["gain_arg"]),
+            ppm=int(config["ppm"]),
+            bias_tee=bool(config["bias_tee"]),
+        )
+        new_proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=None,
+            bufsize=batch_samples * 2,
+        )
+        if new_proc.stdout is None:
+            _stop_proc(new_proc)
+            raise RuntimeError("Failed to open stdout pipe from rtl_sdr.")
+        return new_proc
+
+    def _wait_interruptible(seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while not stop_requested and time.monotonic() < deadline:
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
 
     try:
         with ExitStack() as stack:
@@ -575,22 +631,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             if not simulate:
-                cmd = build_rtl_sdr_command(
-                    device=int(config["device"]),
-                    center_freq_hz=center_freq_hz,
-                    sample_rate_hz=sample_rate_hz,
-                    gain_arg=str(config["gain_arg"]),
-                    ppm=int(config["ppm"]),
-                    bias_tee=bool(config["bias_tee"]),
-                )
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=None,
-                    bufsize=batch_samples * 2,
-                )
-                if proc.stdout is None:
-                    raise RuntimeError("Failed to open stdout pipe from rtl_sdr.")
+                proc = _spawn_rtl_sdr()
 
             while samples_processed < target_samples and not stop_requested:
                 remaining_samples = target_samples - samples_processed
@@ -609,8 +650,34 @@ def main(argv: list[str] | None = None) -> int:
                     assert proc is not None and proc.stdout is not None
                     raw_bytes = read_exact(proc.stdout, want_bytes)
                     if not raw_bytes:
-                        aborted_early = samples_processed < target_samples
-                        break
+                        _stop_proc(proc)
+                        proc = None
+                        if stop_requested or samples_processed >= target_samples:
+                            break
+                        if reconnect_count >= max_reconnects:
+                            aborted_early = True
+                            print(
+                                f"SDR stream lost after {reconnect_count} reconnect attempt(s); saving partial capture.",
+                                file=sys.stderr,
+                            )
+                            break
+                        reconnect_count += 1
+                        backoff_s = min(5.0, 1.0 * (2 ** min(reconnect_count - 1, 3)))
+                        print(
+                            f"\nSDR disconnected unexpectedly; reconnecting in {backoff_s:.0f}s "
+                            f"(attempt {reconnect_count}/{max_reconnects})...",
+                            file=sys.stderr,
+                        )
+                        _wait_interruptible(backoff_s)
+                        if stop_requested:
+                            break
+                        try:
+                            proc = _spawn_rtl_sdr()
+                        except OSError as exc:
+                            print(f"Reconnect launch failed: {exc}", file=sys.stderr)
+                            aborted_early = True
+                            break
+                        continue
 
                 if iq_file is not None:
                     iq_file.write(raw_bytes)
@@ -631,16 +698,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         signal.signal(signal.SIGINT, prev_sigint)
         signal.signal(signal.SIGTERM, prev_sigterm)
-        if proc is not None:
-            if proc.stdout is not None:
-                proc.stdout.close()
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+        _stop_proc(proc)
 
     ended_iso = utc_now_iso()
     integrator.flush_partial_interval(timestamp_utc=ended_iso)
@@ -661,9 +719,13 @@ def main(argv: list[str] | None = None) -> int:
         ended_iso=ended_iso,
         samples_processed=samples_processed,
         aborted_early=aborted_early,
+        reconnect_count=reconnect_count,
     )
 
     clip_fraction = float(result["clip_fraction"])
+    reconnect_line = (
+        f"\n  Reconnects  : {reconnect_count}" if reconnect_count > 0 else ""
+    )
     print(
         "\nCapture complete:\n"
         f"  Directory   : {run_dir}\n"
@@ -672,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
         f"  Radiometer  : relative sigma = {float(result['radiometer_sigma_rel']):.5f}\n"
         f"  ADC Clipping: {clip_fraction * 100.0:.4f}%\n"
         f"  Waterfall   : {result['waterfall_linear'].shape[0]} rows"
+        f"{reconnect_line}"
     )
     if clip_fraction > 0.001:
         print(
