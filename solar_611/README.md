@@ -19,23 +19,19 @@ hostname -I            # anotar la IP local de la Raspberry Pi (ej. 192.168.1.50
 
 ## 2. Arranque manual (en `tmux`)
 
-### Terminal 1 — Captura integrada con `rtl_power`
+### Terminal 1 — Captura integrada con `rtl_power` (con auto-reconexión USB)
 
 ```bash
-mkdir -p ~/RAL-Station/captures
 cd ~/RAL-Station
 tmux new -s solar611
-rtl_power -f 610M:612M:10k -g 49.6 -i 10 -w hamming captures/solar_611_$(date -u +%Y%m%d_%H%M%S).csv
+./solar_611/run_rtl_power.sh
 ```
 
-Parámetros clave:
-- **`-f 610M:612M:10k`** — rango `610–612 MHz` centrado en `611 MHz` con bins de `~10 kHz` (entra en una sola sintonía, sin saltos).
-- **`-g 49.6`** — ganancia manual fija (nunca automática).
-- **`-i 10`** — tiempo de integración en segundos (cambiar a `5`, `15`, `30`, etc. si querés).
-- **`-w hamming`** — ventana Hamming para reducir fuga espectral.
-- **`-e 6h`** — *(opcional)* agregarlo si querés que corte solo a las 6 horas; sin `-e` corre hasta que apretes `Ctrl+C`.
+El script corre `rtl_power -f 610M:612M:10k -g 49.6 -i 10 -w hamming -` y escribe siempre en **un único `.csv`** usando append (`>>`). Si el USB del SDR se desconecta un segundo, reconecta solo a los `3 s` y **no perdés nada del historial en la web**.
 
-Para salir de `tmux` dejando `rtl_power` corriendo: **`Ctrl+B`** y luego **`D`**.
+*(Si querés cambiar integración o ganancia sin editar el archivo: `INTERVAL=30 GAIN=44.5 ./solar_611/run_rtl_power.sh`.)*
+
+Para salir de `tmux` dejando la captura corriendo: **`Ctrl+B`** y luego **`D`**.
 
 ### Terminal 2 — Servidor web de monitoreo
 
