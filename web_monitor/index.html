@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAL-Station — Visor de archivos .cu8</title>
+  <style>
+    :root {
+      --bg: #0a0f18;
+      --card: #121b28;
+      --border: #233246;
+      --text: #e6eef8;
+      --muted: #8aa0b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 14px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 14px;
+    }
+    .brand { font-weight: 700; font-size: 1.05rem; }
+    .brand span { color: var(--accent); }
+    .tabs { display: flex; gap: 8px; }
+    button {
+      padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border);
+      background: #1b2838; color: var(--text); font-weight: 600; font-size: 0.85rem; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.tab.active { background: rgba(56,189,248,0.18); border-color: var(--accent); color: #bae6fd; }
+
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .field select, .field input {
+      padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: #0b131e; color: var(--text); font-size: 0.88rem;
+    }
+    .field select { min-width: 240px; max-width: 360px; }
+    .field input { width: 98px; }
+    .hidden { display: none !important; }
+
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 720px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .metric {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .metric .label { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); }
+    .metric .val { font-size: 1.2rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .metric .sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    }
+    .panel-title {
+      display: flex; justify-content: space-between; font-size: 0.84rem; color: var(--muted); margin-bottom: 6px;
+    }
+    canvas { width: 100%; display: block; border-radius: 6px; background: #070b12; height: 220px; }
+    .banner {
+      display: none; padding: 8px 12px; border-radius: 8px; font-size: 0.88rem; font-weight: 600;
+      background: rgba(239,68,68,0.18); border: 1px solid rgba(239,68,68,0.6); color: #fecaca;
+    }
+    .banner.show { display: block; }
+    .info { font-size: 0.82rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand"><span>RAL-Station</span> — Visor de archivos <code>.cu8</code></div>
+      <div class="tabs">
+        <button id="tabSingle" class="tab active">En el tiempo</button>
+        <button id="tabCompare" class="tab">Comparar 2 (ON / OFF)</button>
+        <button id="refreshBtn">↻ Refrescar</button>
+      </div>
+    </header>
+
+    <div class="controls">
+      <div class="field" id="fSingleWrap">
+        <label for="selSingle">Archivo .cu8</label>
+        <select id="selSingle"></select>
+      </div>
+      <div class="field hidden" id="fAWrap">
+        <label for="selA">A (Ref / OFF)</label>
+        <select id="selA"></select>
+      </div>
+      <div class="field hidden" id="fBWrap">
+        <label for="selB">B (Objetivo / ON)</label>
+        <select id="selB"></select>
+      </div>
+      <div class="field"><label for="freqIn">Frec. MHz</label><input id="freqIn" type="number" step="0.1" value="610" /></div>
+      <div class="field"><label for="srIn">Sample rate</label><input id="srIn" type="number" step="1000" value="2048000" /></div>
+      <div class="field" id="intervalWrap"><label for="intIn">Corte (s)</label><input id="intIn" type="number" step="0.5" value="1" /></div>
+      <div class="field hidden" id="trefWrap"><label for="trefIn">T_ref [K]</label><input id="trefIn" type="number" step="1" placeholder="opc." /></div>
+      <button id="plotBtn" class="primary">Graficar</button>
+      <span id="statusTxt" class="info"></span>
+    </div>
+
+    <div id="errBanner" class="banner"></div>
+
+    <div class="metrics">
+      <div class="metric"><div class="label" id="m1L">Duración</div><div id="m1V" class="val">--</div><div id="m1S" class="sub">--</div></div>
+      <div class="metric"><div class="label" id="m2L">ADC Clipping</div><div id="m2V" class="val">--</div><div id="m2S" class="sub">--</div></div>
+      <div class="metric"><div class="label" id="m3L">Piso / Y</div><div id="m3V" class="val">--</div><div id="m3S" class="sub">--</div></div>
+      <div class="metric"><div class="label" id="m4L">Pico</div><div id="m4V" class="val">--</div><div id="m4S" class="sub">--</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><span id="p1Title">Potencia mediana vs. tiempo [dB]</span><span id="p1Sub"></span></div>
+      <canvas id="c1" width="1024" height="220"></canvas>
+    </div>
+    <div class="panel">
+      <div class="panel-title"><span id="p2Title">Cascada (Waterfall)</span><span id="p2Sub"></span></div>
+      <canvas id="c2" width="1024" height="220"></canvas>
+    </div>
+    <div class="panel">
+      <div class="panel-title"><span id="p3Title">Espectro promedio [dB]</span><span id="p3Sub"></span></div>
+      <canvas id="c3" width="1024" height="220"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+    let view = "single";
+
+    function showErr(msg) {
+      const b = el("errBanner");
+      if (msg) { b.textContent = msg; b.className = "banner show"; }
+      else { b.className = "banner"; }
+    }
+
+    function setTab(mode) {
+      view = mode;
+      el("tabSingle").className = mode === "single" ? "tab active" : "tab";
+      el("tabCompare").className = mode === "compare" ? "tab active" : "tab";
+      el("fSingleWrap").classList.toggle("hidden", mode !== "single");
+      el("intervalWrap").classList.toggle("hidden", mode !== "single");
+      el("fAWrap").classList.toggle("hidden", mode !== "compare");
+      el("fBWrap").classList.toggle("hidden", mode !== "compare");
+      el("trefWrap").classList.toggle("hidden", mode !== "compare");
+    }
+
+    el("tabSingle").onclick = () => setTab("single");
+    el("tabCompare").onclick = () => setTab("compare");
+
+    function viridis(t) {
+      t = Math.max(0, Math.min(1, t));
+      return [
+        Math.round(255 * Math.min(1, Math.max(0, 1.5 * t - 0.15))),
+        Math.round(255 * Math.min(1, Math.max(0, Math.sin(t * Math.PI * 0.92)))),
+        Math.round(255 * Math.min(1, Math.max(0, 0.9 - 0.75 * t + 0.15 * Math.sin(t * Math.PI)))),
+      ];
+    }
+
+    function drawLines(canvas, series, xMin, xMax, xUnit, yUnit, refLine = null) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      const allY = series.flatMap((s) => s.y);
+      if (!allY.length) return;
+      let yMin = Math.min(...allY), yMax = Math.max(...allY);
+      if (refLine !== null) { yMin = Math.min(yMin, refLine); yMax = Math.max(yMax, refLine); }
+      const pad = Math.max(0.5, (yMax - yMin) * 0.12);
+      yMin -= pad; yMax += pad;
+      if (yMax - yMin < 0.2) { yMin -= 1; yMax += 1; }
+
+      const padL = 56, padR = 14, padT = 14, padB = 24;
+      const pw = w - padL - padR, ph = h - padT - padB;
+
+      ctx.strokeStyle = "#1c2a3c"; ctx.lineWidth = 1;
+      ctx.fillStyle = "#8aa0b8"; ctx.font = "11px system-ui, sans-serif";
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (i / 4) * ph;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillText((yMax - (i / 4) * (yMax - yMin)).toFixed(2), 4, y + 4);
+      }
+      for (let i = 0; i <= 4; i++) {
+        const x = padL + (i / 4) * pw;
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+        const xv = xMin + (i / 4) * (xMax - xMin);
+        ctx.fillText(`${xv.toFixed(xUnit === "MHz" ? 2 : 1)} ${xUnit}`, Math.max(padL, x - 24), h - 6);
+      }
+
+      if (refLine !== null) {
+        const ry = padT + (1 - (refLine - yMin) / (yMax - yMin)) * ph;
+        ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = "#8aa0b8";
+        ctx.beginPath(); ctx.moveTo(padL, ry); ctx.lineTo(w - padR, ry); ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const s of series) {
+        ctx.strokeStyle = s.color; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        const n = s.y.length;
+        for (let i = 0; i < n; i++) {
+          const x = s.x ? padL + ((s.x[i] - xMin) / Math.max(1e-9, xMax - xMin)) * pw : padL + (i / Math.max(1, n - 1)) * pw;
+          const y = padT + (1 - (s.y[i] - yMin) / (yMax - yMin)) * ph;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+
+    function drawWaterfall(canvas, rows) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!rows || !rows.length) return;
+      const nR = rows.length, nC = rows[0].length;
+      const flat = rows.flat().slice().sort((a, b) => a - b);
+      const vMin = flat[Math.floor(flat.length * 0.2)] - 1.0;
+      const vMax = Math.max(flat[Math.floor(flat.length * 0.99)], vMin + 5);
+      const img = ctx.createImageData(nC, nR);
+      for (let r = 0; r < nR; r++) {
+        const src = rows[nR - 1 - r];
+        for (let c = 0; c < nC; c++) {
+          const [cr, cg, cb] = viridis((src[c] - vMin) / (vMax - vMin));
+          const p = (r * nC + c) * 4;
+          img.data[p] = cr; img.data[p + 1] = cg; img.data[p + 2] = cb; img.data[p + 3] = 255;
+        }
+      }
+      const off = document.createElement("canvas");
+      off.width = nC; off.height = nR;
+      off.getContext("2d").putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off, 56, 8, w - 70, h - 20);
+    }
+
+    async function loadFiles() {
+      const sr = el("srIn").value || "2048000";
+      const res = await fetch(`/api/files?sample_rate=${encodeURIComponent(sr)}`, { cache: "no-store" });
+      const data = await res.json();
+      const selects = [el("selSingle"), el("selA"), el("selB")];
+      const prev = selects.map((s) => s.value);
+
+      for (let i = 0; i < selects.length; i++) {
+        const s = selects[i];
+        s.innerHTML = "";
+        if (!data.files.length) {
+          const opt = document.createElement("option");
+          opt.value = ""; opt.textContent = "(no hay archivos .cu8 todavía)";
+          s.appendChild(opt);
+          continue;
+        }
+        for (const f of data.files) {
+          const opt = document.createElement("option");
+          opt.value = f.path;
+          opt.textContent = `${f.rel} (${f.size_mb} MB, ~${f.est_duration_s} s)`;
+          s.appendChild(opt);
+        }
+        if (prev[i] && data.files.some((f) => f.path === prev[i])) s.value = prev[i];
+        else if (i === 1 && data.files.length >= 2) s.value = data.files[1].path;
+      }
+      el("statusTxt").textContent = `${data.files.length} archivo(s) .cu8`;
+    }
+
+    async function runPlot() {
+      showErr("");
+      const freq = el("freqIn").value;
+      const sr = el("srIn").value;
+      try {
+        if (view === "single") {
+          const path = el("selSingle").value;
+          if (!path) return showErr("No hay archivo .cu8 seleccionado.");
+          el("statusTxt").textContent = "Procesando .cu8...";
+          const url = `/api/single?path=${encodeURIComponent(path)}&freq_mhz=${freq}&sample_rate=${sr}&interval=${el("intIn").value}`;
+          const res = await fetch(url, { cache: "no-store" });
+          const d = await res.json();
+          if (!res.ok) return showErr(d.error || "Error");
+
+          el("m1L").textContent = "Duración"; el("m1V").textContent = `${d.duration_s} s`; el("m1S").textContent = `${d.frames.toLocaleString()} tramas`;
+          el("m2L").textContent = "ADC Clip"; el("m2V").textContent = `${d.clip_pct.toFixed(3)}%`; el("m2S").textContent = d.clip_pct > 0.1 ? "SATURADO" : "OK";
+          el("m3L").textContent = "Piso / Deriva"; el("m3V").textContent = `${d.floor_db} dB`; el("m3S").textContent = `deriva ${d.drift_db >= 0 ? "+" : ""}${d.drift_db} dB`;
+          el("m4L").textContent = "Pico"; el("m4V").textContent = `${d.peak_db} dB`; el("m4S").textContent = `${d.peak_mhz} MHz`;
+
+          el("p1Title").textContent = "Potencia mediana vs. tiempo [dB]"; el("p1Sub").textContent = d.name;
+          el("p2Title").textContent = "Cascada (más reciente arriba)"; el("p2Sub").textContent = `${d.freq_start_mhz}–${d.freq_end_mhz} MHz`;
+          el("p3Title").textContent = "Espectro promedio [dB]"; el("p3Sub").textContent = `${d.freq_start_mhz}–${d.freq_end_mhz} MHz`;
+
+          drawLines(el("c1"), [{ x: d.times_s, y: d.power_db, color: "#22c55e" }], 0, Math.max(0.1, d.duration_s), "s", "dB");
+          drawWaterfall(el("c2"), d.wf_rows);
+          drawLines(el("c3"), [{ y: d.psd_db, color: "#38bdf8" }], d.freq_start_mhz, d.freq_end_mhz, "MHz", "dB");
+          el("statusTxt").textContent = "Listo.";
+        } else {
+          const a = el("selA").value, b = el("selB").value;
+          if (!a || !b) return showErr("Elegí ambos archivos .cu8 (A y B).");
+          el("statusTxt").textContent = "Comparando .cu8...";
+          const tref = encodeURIComponent(el("trefIn").value.trim());
+          const url = `/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}&freq_mhz=${freq}&sample_rate=${sr}&t_ref=${tref}`;
+          const res = await fetch(url, { cache: "no-store" });
+          const d = await res.json();
+          if (!res.ok) return showErr(d.error || "Error");
+
+          el("m1L").textContent = "Y-factor (mediana)"; el("m1V").textContent = `${d.y_factor}`; el("m1S").textContent = `Δ ${d.med_delta_db >= 0 ? "+" : ""}${d.med_delta_db} dB (${d.med_excess_pct >= 0 ? "+" : ""}${d.med_excess_pct}%)`;
+          el("m2L").textContent = "Pico B/A"; el("m2V").textContent = `${d.peak_delta_db >= 0 ? "+" : ""}${d.peak_delta_db} dB`; el("m2S").textContent = `${d.peak_mhz} MHz`;
+          el("m3L").textContent = "Est. T_rx / T_sys";
+          el("m3V").textContent = d.est_t_rx_k !== null ? `${d.est_t_rx_k} K` : (d.t_ref_k ? `ref ${d.t_ref_k} K` : "--");
+          el("m3S").textContent = d.est_t_sys_k !== null ? `T_sys ≈ ${d.est_t_sys_k} K` : "si A=cielo, B=suelo";
+          el("m4L").textContent = "Clip A / B"; el("m4V").textContent = `${d.clip_a.toFixed(2)}% / ${d.clip_b.toFixed(2)}%`; el("m4S").textContent = `${d.dur_a} s / ${d.dur_b} s`;
+
+          el("p1Title").textContent = `Espectros superpuestos (azul: ${d.name_a} | naranja: ${d.name_b})`; el("p1Sub").textContent = `${d.freq_start_mhz}–${d.freq_end_mhz} MHz`;
+          el("p2Title").textContent = `Relación calibrada B / A [dB]`; el("p2Sub").textContent = `mediana = ${d.med_delta_db >= 0 ? "+" : ""}${d.med_delta_db} dB`;
+          el("p3Title").textContent = d.excess_unit === "K" ? `Exceso de temperatura ΔT_ant [K]` : `Exceso relativo (B - A) / A [%]`; el("p3Sub").textContent = `${d.freq_start_mhz}–${d.freq_end_mhz} MHz`;
+
+          drawLines(el("c1"), [{ y: d.db_a, color: "#38bdf8" }, { y: d.db_b, color: "#f59e0b" }], d.freq_start_mhz, d.freq_end_mhz, "MHz", "dB");
+          drawLines(el("c2"), [{ y: d.ratio_db, color: "#22c55e" }], d.freq_start_mhz, d.freq_end_mhz, "MHz", "dB", 0);
+          drawLines(el("c3"), [{ y: d.excess_vals, color: "#c084fc" }], d.freq_start_mhz, d.freq_end_mhz, "MHz", d.excess_unit, 0);
+          el("statusTxt").textContent = "Listo.";
+        }
+      } catch (e) {
+        showErr("Error al consultar el servidor: " + e.message);
+      }
+    }
+
+    el("refreshBtn").onclick = () => loadFiles();
+    el("plotBtn").onclick = () => runPlot();
+    loadFiles();
+  </script>
+</body>
+</html>

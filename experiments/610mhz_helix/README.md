@@ -41,13 +41,18 @@ experiments/610mhz_helix/
 ├── README.md                    # Esta guía
 ├── CALIBRACION_CHAPITA.md       # Checklist paso a paso en 4 fases para ajustar la chapita
 └── scripts/
-    ├── 01_monitor_610.sh        # Paso 1: monitor en vivo (RFI, ganancia, ADC y RPi)
-    ├── sweep_wideband.py          # Barrido continuo en consola (ej. 15–30 MHz cosidos en vivo)
-    ├── 02_sky_vs_ground.sh      # Paso 2: calibración guiada OFF (cielo) vs. ON (suelo)
-    ├── 03_rfi_baseline.sh       # Paso 3: captura de línea base de 60 s + gráfico PNG
-    ├── tune_matching_tab.py     # Paso 4a: graba varias pasadas con label y grafica todas juntas
-    └── compare_matching_tab.py  # Paso 4b: compara posiciones de la chapita y genera gráfico
+    ├── 01_monitor_610.sh        # Captura/chequeo en vivo (RFI, ganancia, ADC y RPi)
+    ├── sweep_wideband.py        # Barrido continuo en consola (15–30 MHz cosidos en vivo)
+    ├── 02_sky_vs_ground.sh      # Solo datos: calibración OFF (cielo) vs. ON (suelo)
+    ├── 03_rfi_baseline.sh       # Solo datos: captura integrada de línea base (60 s)
+    ├── tune_matching_tab.py     # Solo datos: varias pasadas etiquetadas + comparación
+    ├── plot_all.sh              # Visualización offline: genera todos los PNG faltantes
+    └── compare_matching_tab.py  # Visualización offline: compara carpetas y grafica
 ```
+
+**Flujo separado (más simple y rápido en campo):**
+- **En campo (solo captura de datos, sin `matplotlib`):** `02_sky_vs_ground.sh` y `03_rfi_baseline.sh` terminan al instante y guardan únicamente `.csv`, `.npz` y `metadata.json`.
+- **Después (visualización):** correr `./experiments/610mhz_helix/scripts/plot_all.sh test_out` para generar de una vez todos los gráficos PNG faltantes, o `./ral plot <carpeta>` / `compare_matching_tab.py`.
 
 Todos los scripts usan `./ral` (por lo que reutilizan `.venv` automáticamente) y aceptan variables de entorno (`FREQ_MHZ`, `GAIN`, `DURATION`, `INTERVAL`, `OUTPUT_DIR`) más argumentos extra reenviados a `./ral`.
 
@@ -130,7 +135,11 @@ Con la helicoidal en la orientación prevista para el experimento del sábado:
 GAIN=30 DURATION=60 ./experiments/610mhz_helix/scripts/03_rfi_baseline.sh
 ```
 
-El script guarda `spectrum.csv`, `observation.npz` y `metadata.json` en `test_out/` (o en `OUTPUT_DIR`) y genera automáticamente `spectrum.png` llamando a `./ral plot`.
+El script guarda `spectrum.csv`, `observation.npz` y `metadata.json` en `test_out/` (o en `OUTPUT_DIR`) y termina al instante sin graficar. Para generar todos los PNG después:
+
+```bash
+./experiments/610mhz_helix/scripts/plot_all.sh test_out
+```
 
 Para guardar directamente en disco externo USB:
 

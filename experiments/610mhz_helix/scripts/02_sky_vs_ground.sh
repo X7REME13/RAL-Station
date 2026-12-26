@@ -24,4 +24,5 @@ exec "${REPO_ROOT}/ral" calibrate rfi_600 \
   --antenna "10-turn axial helix (~600 MHz)" \
   --label "helix_610_sky_vs_ground" \
   --output-dir "${OUTPUT_DIR}" \
+  --no-plot \
   "$@"

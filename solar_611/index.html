@@ -1,0 +1,1227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAL-STATION // 611 MHz RADIOMETER</title>
+  <style>
+    :root {
+      --chassis: #0c0d0e;
+      --panel: #131517;
+      --screen: #070809;
+      --border: #2a2f35;
+      --border-hi: #424a53;
+      --text: #d8dee4;
+      --muted: #7d8690;
+      --amber: #ffb000;
+      --amber-dim: rgba(255, 176, 0, 0.16);
+      --green: #32e875;
+      --green-dim: rgba(50, 232, 117, 0.14);
+      --red: #ff4545;
+      --red-dim: rgba(255, 69, 69, 0.18);
+      --mono: ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, Menlo, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body {
+      margin: 0;
+      padding: 8px 10px;
+      background: var(--chassis);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .rack {
+      width: 100%;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Top instrument faceplate */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 2px solid var(--amber);
+      padding: 8px 12px;
+    }
+    .id-block {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .callsign {
+      font-weight: 700;
+      font-size: 0.95rem;
+      letter-spacing: 0.08em;
+      color: var(--amber);
+    }
+    .sub-id {
+      font-size: 0.76rem;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+    }
+
+    /* Hardware-style status LEDs */
+    .leds {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .led {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      background: #0b0c0d;
+      border: 1px solid var(--border);
+      font-size: 0.74rem;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .led::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4b525a;
+      display: inline-block;
+    }
+    .led.ok { color: var(--text); border-color: #264833; }
+    .led.ok::before { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .led.warn { color: #ffd266; border-color: #5c4311; }
+    .led.warn::before { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+    .led.err { color: #ff9c9c; border-color: #6b2222; background: #1a0d0d; }
+    .led.err::before { background: var(--red); box-shadow: 0 0 6px var(--red); }
+
+    /* Alert strip */
+    .banner {
+      display: none;
+      padding: 7px 12px;
+      background: #1b0c0c;
+      border: 1px solid var(--red);
+      border-left: 4px solid var(--red);
+      color: #ffb8b8;
+      font-size: 0.8rem;
+      letter-spacing: 0.02em;
+    }
+    .banner.show { display: block; }
+
+    /* Front-panel control strip */
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+    }
+    .ctrl-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .ctrl-group.log-group { flex: 1 1 260px; }
+    .ctrl-group.log-group select { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+    .ctrl-label {
+      font-size: 0.68rem;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+      margin-right: 4px;
+      text-transform: uppercase;
+    }
+    select, button, a.btn {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 5px 9px;
+      background: #0d0f11;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    select:hover, button:hover, a.btn:hover {
+      border-color: var(--border-hi);
+      color: #ffffff;
+    }
+    button.active {
+      background: var(--amber-dim);
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+    button.help-btn {
+      border-color: #3f4852;
+      color: #b8c2cc;
+    }
+    button.help-btn.active {
+      background: var(--green-dim);
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    /* Digital readout strip */
+    .readouts {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 760px) { .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .readout {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+    }
+    .readout .k {
+      font-size: 0.67rem;
+      color: var(--muted);
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .readout .v {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--amber);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+    .readout.green .v { color: var(--green); }
+    .readout.neutral .v { color: var(--text); }
+    .readout .s {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Instrument screens */
+    .scope {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+    }
+    .scope-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid #1e2227;
+      font-size: 0.74rem;
+    }
+    .scope-title {
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      color: var(--text);
+      text-transform: uppercase;
+    }
+    .scope-meta {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .legend {
+      display: inline-flex;
+      gap: 10px;
+      margin-left: 10px;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+    .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 2px;
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
+
+    canvas {
+      width: 100%;
+      display: block;
+      background: var(--screen);
+      border: 1px solid #1f2429;
+      touch-action: pan-y;
+    }
+    #driftCanvas { height: clamp(230px, 34vh, 420px); }
+    #specCanvas, #wfCanvas { height: clamp(200px, 28vh, 340px); }
+
+    @media (max-width: 640px) {
+      body { padding: 6px; font-size: 12px; }
+      .rack { gap: 6px; }
+      header { padding: 7px 8px; gap: 6px; }
+      .callsign { font-size: 0.84rem; letter-spacing: 0.05em; }
+      .sub-id { display: none; }
+      .leds { gap: 5px; width: 100%; }
+      .led { font-size: 0.68rem; padding: 3px 6px; flex: 1 1 auto; justify-content: center; }
+      .controls { padding: 6px 8px; gap: 6px; }
+      .ctrl-group { width: 100%; }
+      .ctrl-group.log-group { flex: 1 1 100%; }
+      select, button, a.btn {
+        min-height: 34px;
+        padding: 6px 8px;
+        font-size: 0.74rem;
+      }
+      .readouts { gap: 6px; }
+      .readout { padding: 7px 8px; }
+      .readout .k { font-size: 0.62rem; }
+      .readout .v { font-size: 1.02rem; }
+      .readout .s { font-size: 0.66rem; }
+      .scope { padding: 6px 7px; }
+      .scope-head { font-size: 0.7rem; }
+      .legend { margin-left: 0; width: 100%; }
+      #driftCanvas { height: 220px; }
+      #specCanvas, #wfCanvas { height: 195px; }
+      .cursor-bar { font-size: 0.68rem; word-break: break-word; }
+      details.manual { padding: 7px 8px; }
+      details.manual summary { font-size: 0.72rem; }
+    }
+
+    .cursor-bar {
+      margin-top: 5px;
+      padding: 3px 6px;
+      background: #0b0c0d;
+      border: 1px solid #1c2025;
+      font-size: 0.73rem;
+      color: #9aa5b1;
+      font-variant-numeric: tabular-nums;
+      min-height: 1.5em;
+    }
+
+    /* Operator manual / Help section */
+    details.manual {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+    }
+    details.manual summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      color: var(--green);
+      text-transform: uppercase;
+    }
+    details.manual summary::-webkit-details-marker { display: none; }
+    .manual-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-family: var(--sans);
+    }
+    @media (max-width: 820px) { .manual-grid { grid-template-columns: 1fr; } }
+    .doc-block {
+      background: #0d0f11;
+      border: 1px solid #23282e;
+      border-left: 2px solid var(--amber);
+      padding: 9px 11px;
+      font-size: 0.83rem;
+      line-height: 1.5;
+      color: #c2cbd4;
+    }
+    .doc-block h3 {
+      margin: 0 0 6px 0;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--amber);
+    }
+    .doc-block ul { margin: 4px 0 0 0; padding-left: 17px; }
+    .doc-block li { margin-bottom: 4px; }
+    .doc-block strong { color: #eef2f6; }
+    .doc-block code {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      background: #171a1e;
+      padding: 1px 4px;
+      border: 1px solid #2a3037;
+      color: var(--green);
+    }
+    .tag-sun { color: var(--amber); font-weight: 700; }
+    .tag-rfi { color: var(--red); font-weight: 700; }
+    .tag-ok { color: var(--green); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="rack">
+    <header>
+      <div class="id-block">
+        <span class="callsign">RAL-STATION // 611 MHz RADIOMETER</span>
+        <span class="sub-id">ASARAMAS · RTL_POWER MONITOR (READ-ONLY)</span>
+      </div>
+      <div class="leds">
+        <span id="recBadge" class="led">PROC: --</span>
+        <span id="rpiBadge" class="led">RPi: --</span>
+        <span id="diskBadge" class="led">DISK: --</span>
+      </div>
+    </header>
+
+    <div id="errBanner" class="banner"></div>
+
+    <div class="controls">
+      <div class="ctrl-group log-group">
+        <span class="ctrl-label">LOG</span>
+        <select id="fileSel" aria-label="Archivo CSV"></select>
+        <a id="csvLink" class="btn" href="#">CSV</a>
+      </div>
+      <div class="ctrl-group" id="winBtns">
+        <span class="ctrl-label">SPAN</span>
+        <button data-win="900">15M</button>
+        <button data-win="3600" class="active">1H</button>
+        <button data-win="10800">3H</button>
+        <button data-win="21600">6H</button>
+        <button data-win="0">ALL</button>
+      </div>
+      <div class="ctrl-group" id="metricBtns">
+        <span class="ctrl-label">DET</span>
+        <button data-m="med" class="active" title="Mediana espectral (inmune a picos de RFI)">MED</button>
+        <button data-m="trim" title="Promedio lineal recortado 10%-90%">TRIM</button>
+        <button data-m="raw" title="Promedio lineal total">AVG</button>
+        <button id="smoothBtn" class="active" title="Tendencia móvil suavizada">AVG-TREND</button>
+        <button id="refBtn" title="Elegí un instante en CH1 para fijar 0.00 dB">SET REF</button>
+        <button id="clrRefBtn" style="display:none;" title="Quitar referencia 0 dB">CLR REF</button>
+        <button id="helpBtn" class="help-btn">[?] GUÍA</button>
+      </div>
+    </div>
+
+    <div class="readouts">
+      <div class="readout">
+        <div class="k" id="mMedLabel">CONTINUUM FLOOR (MED)</div>
+        <div id="mMed" class="v">--</div>
+        <div id="mTrim" class="s">TRIM: --</div>
+      </div>
+      <div class="readout green">
+        <div class="k">NOISE FLOOR (σ / 3σ)</div>
+        <div id="mSigma" class="v">--</div>
+        <div id="mPeakInline" class="s">PK: -- dB @ -- MHz</div>
+      </div>
+      <div class="readout neutral">
+        <div class="k">OBS ELAPSED / SAMPLES</div>
+        <div id="mElapsed" class="v">--</div>
+        <div id="mSlices" class="s">-- int</div>
+      </div>
+      <div class="readout neutral">
+        <div class="k">INTEGRATION / RBW</div>
+        <div id="mInt" class="v">--</div>
+        <div id="mSize" class="s">-- KB</div>
+      </div>
+    </div>
+
+    <div class="scope">
+      <div class="scope-head">
+        <div>
+          <span class="scope-title">CH1 // TOTAL POWER DRIFT (TRÁNSITO SOLAR)</span>
+          <span class="legend">
+            <span><i class="swatch" style="background:#ffb000;"></i>RAW</span>
+            <span><i class="swatch" style="background:#e8edf0;"></i>TREND</span>
+          </span>
+        </div>
+        <span id="driftSub" class="scope-meta">--</span>
+      </div>
+      <canvas id="driftCanvas"></canvas>
+      <div id="driftHover" class="cursor-bar">MKR: pasá el cursor o tocá la traza para leer hora y potencia exacta.</div>
+    </div>
+
+    <div class="two-col">
+      <div class="scope">
+        <div class="scope-head">
+          <span class="scope-title">CH2 // INTEGRATED SPECTRUM</span>
+          <span id="specSub" class="scope-meta">--</span>
+        </div>
+        <canvas id="specCanvas"></canvas>
+        <div id="specHover" class="cursor-bar">MKR: pasá el cursor o tocá el espectro para medir frecuencia (MHz) y nivel (dB).</div>
+      </div>
+      <div class="scope">
+        <div class="scope-head">
+          <span class="scope-title">CH3 // WATERFALL (NEWEST TOP)</span>
+          <span id="wfSub" class="scope-meta">--</span>
+        </div>
+        <canvas id="wfCanvas"></canvas>
+        <div id="wfHover" class="cursor-bar">PALETA RF: negro/azul = piso de ruido · rojo/ámbar/blanco = mayor potencia.</div>
+      </div>
+    </div>
+
+    <details id="helpPanel" class="manual">
+      <summary>
+        <span>MANUAL DE OPERACIÓN // ¿QUÉ ESTAMOS VIENDO EN 611 MHz?</span>
+        <span style="color:var(--muted); font-weight:400;">[ABRIR / CERRAR]</span>
+      </summary>
+      <div class="manual-grid">
+        <div class="doc-block">
+          <h3>01 // CH1 — Curva de potencia continua (Tránsito Solar)</h3>
+          <p style="margin:0 0 5px 0;">
+            Registra la evolución del <strong>piso de ruido total</strong> que capta la antena helicoidal en función de la hora (eje X) y la potencia relativa en dB (eje Y).
+          </p>
+          <ul>
+            <li><span class="tag-sun">Tránsito solar real:</span> con la antena fija, el Sol cruza el lóbulo principal en <strong>1 a 3 horas</strong> generando una <strong>loma suave y simétrica</strong> (~0,2 a 1,5 dB según el setup).</li>
+            <li><span class="tag-rfi">Interferencia (RFI):</span> picos abruptos, pulsos o escalones cuadrados de segundos o minutos.</li>
+            <li><strong>Deriva térmica:</strong> pendiente muy lenta que solo sube o baja de forma continua por calentamiento del receptor.</li>
+          </ul>
+        </div>
+
+        <div class="doc-block">
+          <h3>02 // Detectores, REF (0 dB) y Piso de Ruido (σ)</h3>
+          <ul>
+            <li><strong>MED / TRIM / AVG:</strong> <code>MED</code> (mediana) ignora picos angostos de RFI; <code>TRIM</code> promedia el 80% central en potencia lineal; <code>AVG</code> promedia toda la banda (sensible a RFI). <code>AVG-TREND</code> superpone la tendencia móvil suavizada.</li>
+            <li><strong>SET REF (cero en un instante):</strong> apretá <code>SET REF</code> y hacé clic/tocá un punto en <strong>CH1</strong> (por ej. cielo frío antes del tránsito). Ese instante pasa a ser <code>0.00 dB</code> y toda la curva muestra <code>Δ dB</code> relativo (ideal para medir altura del tránsito o escalón cielo/piso). Usá <code>CLR REF</code> para volver a dB absolutos.</li>
+            <li><strong>NOISE FLOOR (σ / 3σ):</strong> estima el ruido blanco punto a punto del radiómetro usando diferencias consecutivas (inmune a derivas lentas). Una señal solar real debe superar claramente <strong>3σ</strong> (ej. si <code>σ = 0,03 dB</code>, el umbral mínimo detectable es <code>~0,09 dB</code>).</li>
+          </ul>
+        </div>
+
+        <div class="doc-block">
+          <h3>03 // CH2 — Espectro integrado (dB vs. MHz)</h3>
+          <p style="margin:0 0 5px 0;">
+            Muestra el último espectro promediado por <code>rtl_power</code> (por ej. cada <code>10 s</code>).
+          </p>
+          <ul>
+            <li><span class="tag-ok">Zona verde (608–614 MHz):</span> banda protegida de <strong>radioastronomía (Canal 37)</strong>, con marcador punteado en <strong>611.0 MHz</strong>.</li>
+            <li><strong>Señal del Sol:</strong> es <em>ruido térmico de banda ancha</em>; <strong>eleva todo el piso de manera uniforme</strong>, no produce un pico fino.</li>
+            <li><strong>Agujas angostas:</strong> señales artificiales (RFI). Tocá o pasá el cursor para leer la frecuencia exacta en MHz.</li>
+          </ul>
+        </div>
+
+        <div class="doc-block">
+          <h3>04 // CH3 — Cascada (Waterfall) y Telemetría</h3>
+          <ul>
+            <li><strong>Cascada:</strong> tiempo vertical (<strong>más nuevo arriba</strong>) vs. frecuencia horizontal (MHz).
+              <ul>
+                <li><em>Líneas verticales brillantes:</em> RFI persistente en una frecuencia fija.</li>
+                <li><em>Bandas horizontales finas:</em> interferencia breve o movimiento de la antena.</li>
+                <li><em>Brillo parejo en todo el ancho:</em> ingreso del Sol o cuerpo caliente en el haz.</li>
+              </ul>
+            </li>
+            <li><strong>LED PROC:</strong> <span class="tag-ok">LIVE</span> = <code>rtl_power</code> escribiendo el CSV; <span class="tag-rfi">STALE</span> = el proceso corre pero el USB dejó de escribir.</li>
+            <li><strong>LED RPi:</strong> <span class="tag-ok">OK</span> = fuente estable (<code>0x0</code>); <span class="tag-rfi">UNDERVOLT</span> = caída de tensión (riesgo de cuelgue USB).</li>
+          </ul>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+    const CFG_KEY = "ral_solar_611_cfg_v1";
+    let selectedFile = "";
+    let windowS = 3600;
+    let metricKey = "med";
+    let showSmooth = true;
+    let pickingRef = false;
+    let refPoint = null; // { ts, t, med, trim, raw }
+    let refByFile = {};
+
+    function saveConfig() {
+      try {
+        if (selectedFile) {
+          if (refPoint) refByFile[selectedFile] = refPoint;
+          else delete refByFile[selectedFile];
+        }
+        const payload = {
+          selectedFile,
+          windowS,
+          metricKey,
+          showSmooth,
+          refByFile,
+          helpOpen: Boolean(el("helpPanel").open),
+        };
+        localStorage.setItem(CFG_KEY, JSON.stringify(payload));
+      } catch (e) {}
+    }
+
+    function loadConfig() {
+      try {
+        const raw = localStorage.getItem(CFG_KEY);
+        if (!raw) return;
+        const cfg = JSON.parse(raw);
+        if (typeof cfg.selectedFile === "string") selectedFile = cfg.selectedFile;
+        if (typeof cfg.windowS === "number" && [0, 900, 3600, 10800, 21600].includes(cfg.windowS)) {
+          windowS = cfg.windowS;
+        }
+        if (["med", "trim", "raw"].includes(cfg.metricKey)) metricKey = cfg.metricKey;
+        if (typeof cfg.showSmooth === "boolean") showSmooth = cfg.showSmooth;
+        if (cfg.refByFile && typeof cfg.refByFile === "object") refByFile = cfg.refByFile;
+        if (typeof cfg.helpOpen === "boolean") {
+          el("helpPanel").open = cfg.helpOpen;
+          el("helpBtn").classList.toggle("active", cfg.helpOpen);
+        }
+      } catch (e) {}
+      syncControlButtons();
+    }
+
+    function syncControlButtons() {
+      for (const b of el("winBtns").querySelectorAll("button[data-win]")) {
+        b.classList.toggle("active", Number(b.dataset.win) === windowS);
+      }
+      for (const b of el("metricBtns").querySelectorAll("button[data-m]")) {
+        b.classList.toggle("active", b.dataset.m === metricKey);
+      }
+      el("smoothBtn").classList.toggle("active", showSmooth);
+    }
+
+    let lastLive = null;
+    let lastHist = null;
+    let driftLayout = null;
+    let specLayout = null;
+    let driftHoverIdx = null;
+    let specHoverIdx = null;
+
+    // Drift-immune point-to-point radiometer white noise estimator: rms(diff) / sqrt(2)
+    function calcNoiseSigma(vals) {
+      if (!vals || vals.length < 3) return null;
+      const tail = vals.slice(-Math.min(25, vals.length));
+      let sumSq = 0;
+      for (let i = 1; i < tail.length; i++) {
+        const d = tail[i] - tail[i - 1];
+        sumSq += d * d;
+      }
+      return Math.sqrt(sumSq / (2 * (tail.length - 1)));
+    }
+
+    function getRefOffset() {
+      if (!refPoint || refPoint[metricKey] === undefined) return 0;
+      return refPoint[metricKey];
+    }
+
+    function updateRefUi() {
+      const btn = el("refBtn");
+      const clr = el("clrRefBtn");
+      if (pickingRef) {
+        btn.textContent = "CLICK CH1...";
+        btn.className = "help-btn active";
+        el("driftHover").textContent = "REF MODE: hacé clic o tocá cualquier punto en CH1 para fijarlo como 0.00 dB.";
+      } else if (refPoint) {
+        btn.textContent = `REF ${shortClock(refPoint.ts, false)}`;
+        btn.className = "active";
+        clr.style.display = "inline-block";
+      } else {
+        btn.textContent = "SET REF";
+        btn.className = "";
+        clr.style.display = "none";
+      }
+    }
+
+    function fmtDuration(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    function shortClock(ts, includeSec = false) {
+      if (!ts || typeof ts !== "string") return "--";
+      const parts = ts.split(" ");
+      const t = parts.length > 1 ? parts[1] : ts;
+      return includeSec ? t : t.slice(0, 5);
+    }
+
+    function setupCanvas(canvas) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(240, Math.round(rect.width));
+      const h = Math.max(150, Math.round(rect.height));
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+
+    function movingAverage(arr, win) {
+      if (arr.length < 3) return arr.slice();
+      const half = Math.floor(win / 2);
+      const out = new Array(arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        const a = Math.max(0, i - half);
+        const b = Math.min(arr.length - 1, i + half);
+        let sum = 0;
+        for (let j = a; j <= b; j++) sum += arr[j];
+        out[i] = sum / (b - a + 1);
+      }
+      return out;
+    }
+
+    // Classic RF analyzer / Ironbow phosphor thermal palette
+    function rfColor(t) {
+      t = Math.max(0, Math.min(1, t));
+      const stops = [
+        [0.00, [6, 8, 14]],
+        [0.22, [20, 32, 92]],
+        [0.48, [132, 24, 96]],
+        [0.72, [224, 92, 16]],
+        [0.90, [255, 196, 24]],
+        [1.00, [255, 250, 224]],
+      ];
+      for (let i = 1; i < stops.length; i++) {
+        if (t <= stops[i][0]) {
+          const [t0, c0] = stops[i - 1];
+          const [t1, c1] = stops[i];
+          const f = (t - t0) / Math.max(t1 - t0, 1e-6);
+          return [
+            Math.round(c0[0] + f * (c1[0] - c0[0])),
+            Math.round(c0[1] + f * (c1[1] - c0[1])),
+            Math.round(c0[2] + f * (c1[2] - c0[2])),
+          ];
+        }
+      }
+      return [255, 250, 224];
+    }
+
+    function updateHealthBadges(rpi, disk) {
+      const rpiB = el("rpiBadge");
+      if (rpi && rpi.available) {
+        const t = rpi.temp_c !== null && rpi.temp_c !== undefined ? ` ${rpi.temp_c}C` : "";
+        rpiB.textContent = `RPi: ${rpi.badge}${t}`;
+        rpiB.className = `led ${rpi.severity || ""}`;
+      } else {
+        rpiB.textContent = "RPi: N/D";
+        rpiB.className = "led";
+      }
+      const diskB = el("diskBadge");
+      if (disk && disk.free_gb !== undefined) {
+        diskB.textContent = `DISK: ${disk.free_gb}GB (~${Math.round(disk.hours_left)}h)`;
+        diskB.className = disk.free_gb < 2 ? "led err" : "led ok";
+      }
+    }
+
+    function drawGraticule(ctx, padL, padT, pw, ph, rows, cols) {
+      ctx.strokeStyle = "#192026";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padL, padT, pw, ph);
+      ctx.setLineDash([2, 3]);
+      for (let i = 1; i < rows; i++) {
+        const y = padT + (i / rows) * ph;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+      }
+      for (let i = 1; i < cols; i++) {
+        const x = padL + (i / cols) * pw;
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    function drawDrift(points) {
+      const c = el("driftCanvas");
+      const { ctx, w, h } = setupCanvas(c);
+      ctx.clearRect(0, 0, w, h);
+      driftLayout = null;
+
+      if (!points || points.length < 2) {
+        ctx.fillStyle = "#7d8690"; ctx.font = "12px ui-monospace, monospace";
+        ctx.fillText("WAITING FOR >= 2 RTL_POWER INTEGRATIONS...", 18, h / 2);
+        return;
+      }
+
+      const xs = points.map((p) => p.t);
+      const refOff = getRefOffset();
+      const hasRef = refPoint !== null;
+      const ys = points.map((p) => p[metricKey] - refOff);
+      const xMin = xs[0], xMax = Math.max(xs[xs.length - 1], xMin + 1);
+      const spanS = xMax - xMin;
+      let yMin = Math.min(...ys), yMax = Math.max(...ys);
+      if (hasRef) { yMin = Math.min(yMin, 0); yMax = Math.max(yMax, 0); }
+      const pad = Math.max(0.12, (yMax - yMin) * 0.16);
+      yMin -= pad; yMax += pad;
+
+      const padL = 68, padR = 14, padT = 14, padB = 26;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      driftLayout = { padL, padT, pw, ph, xMin, xMax, yMin, yMax, points, ys, hasRef };
+
+      const ticks = w < 520 ? 4 : 6;
+      drawGraticule(ctx, padL, padT, pw, ph, 4, ticks);
+
+      // Horizontal 0.00 dB reference line & vertical timestamp marker when REF is set
+      if (hasRef) {
+        const y0 = padT + (1 - (0 - yMin) / (yMax - yMin)) * ph;
+        ctx.strokeStyle = "rgba(50, 232, 117, 0.55)";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(padL + pw, y0); ctx.stroke();
+        if (refPoint.t >= xMin && refPoint.t <= xMax) {
+          const xRef = padL + ((refPoint.t - xMin) / (xMax - xMin)) * pw;
+          ctx.beginPath(); ctx.moveTo(xRef, padT); ctx.lineTo(xRef, padT + ph); ctx.stroke();
+          ctx.fillStyle = "#32e875"; ctx.font = "10px ui-monospace, monospace";
+          ctx.fillText(`REF 0.00 dB (${shortClock(refPoint.ts, false)})`, Math.min(padL + pw - 135, xRef + 4), padT + 11);
+        }
+        ctx.setLineDash([]);
+      }
+
+      ctx.fillStyle = "#7d8690"; ctx.font = "10.5px ui-monospace, monospace";
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (i / 4) * ph;
+        const val = yMax - (i / 4) * (yMax - yMin);
+        const prefix = hasRef && val > 0 ? "+" : "";
+        ctx.fillText(`${prefix}${val.toFixed(2)} dB`, 4, y + 3.5);
+      }
+
+      const showSec = spanS < 600;
+      for (let i = 0; i <= ticks; i++) {
+        const idx = Math.round((i / ticks) * (points.length - 1));
+        const x = padL + ((xs[idx] - xMin) / (xMax - xMin)) * pw;
+        const label = shortClock(points[idx].ts, showSec);
+        ctx.fillText(label, Math.min(w - padR - 42, Math.max(padL, x - 16)), h - 7);
+      }
+
+      // Raw amber trace
+      ctx.strokeStyle = showSmooth ? "rgba(255, 176, 0, 0.58)" : "#ffb000";
+      ctx.lineWidth = showSmooth ? 1.25 : 1.7;
+      ctx.beginPath();
+      for (let i = 0; i < points.length; i++) {
+        const x = padL + ((xs[i] - xMin) / (xMax - xMin)) * pw;
+        const y = padT + (1 - (ys[i] - yMin) / (yMax - yMin)) * ph;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Smoothed white trend trace
+      if (showSmooth && points.length >= 5) {
+        const win = Math.max(5, Math.min(25, Math.floor(points.length / 12) | 1));
+        const sm = movingAverage(ys, win);
+        ctx.strokeStyle = "#e8edf0";
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        for (let i = 0; i < points.length; i++) {
+          const x = padL + ((xs[i] - xMin) / (xMax - xMin)) * pw;
+          const y = padT + (1 - (sm[i] - yMin) / (yMax - yMin)) * ph;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Marker crosshair
+      if (driftHoverIdx !== null && driftHoverIdx >= 0 && driftHoverIdx < points.length) {
+        const p = points[driftHoverIdx];
+        const yv = ys[driftHoverIdx];
+        const x = padL + ((xs[driftHoverIdx] - xMin) / (xMax - xMin)) * pw;
+        const y = padT + (1 - (yv - yMin) / (yMax - yMin)) * ph;
+        ctx.strokeStyle = "rgba(232, 237, 240, 0.45)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#ffb000";
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+        const deltaStart = yv - ys[0];
+        const tag = hasRef ? "ΔREF" : "PWR";
+        const sgn = hasRef && yv >= 0 ? "+" : "";
+        el("driftHover").textContent =
+          `MKR1: ${p.ts}  |  ${tag} ${sgn}${yv.toFixed(2)} dB  (ABS ${p[metricKey].toFixed(2)} dB)  |  PK ${p.peak.toFixed(1)} dB @ ${p.peak_mhz.toFixed(3)} MHz`;
+      }
+
+      const delta = ys[ys.length - 1] - ys[0];
+      const rng = Math.max(...ys) - Math.min(...ys);
+      const sigma = calcNoiseSigma(ys);
+      const sigTxt = sigma !== null ? ` | σ=${sigma.toFixed(3)} dB` : "";
+      el("driftSub").textContent =
+        `N=${points.length} | ΔWIN=${delta >= 0 ? "+" : ""}${delta.toFixed(2)} dB | P-P=${rng.toFixed(2)} dB${sigTxt}`;
+    }
+
+    function drawSpectrum(psd, f0, f1) {
+      const c = el("specCanvas");
+      const { ctx, w, h } = setupCanvas(c);
+      ctx.clearRect(0, 0, w, h);
+      specLayout = null;
+      if (!psd || psd.length < 2 || !(f1 > f0)) return;
+
+      let yMin = Math.min(...psd) - 1.5, yMax = Math.max(...psd) + 1.5;
+      if (yMax - yMin < 6) { const m = (yMin + yMax) / 2; yMin = m - 3; yMax = m + 3; }
+
+      const padL = 56, padR = 12, padT = 14, padB = 26;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      specLayout = { padL, padT, pw, ph, f0, f1, yMin, yMax, psd };
+
+      // 608-614 MHz protected radioastronomy band
+      if (f0 <= 614 && f1 >= 608) {
+        const xA = padL + Math.max(0, (608 - f0) / (f1 - f0)) * pw;
+        const xB = padL + Math.min(1, (614 - f0) / (f1 - f0)) * pw;
+        ctx.fillStyle = "rgba(50, 232, 117, 0.06)";
+        ctx.fillRect(xA, padT, xB - xA, ph);
+      }
+
+      drawGraticule(ctx, padL, padT, pw, ph, 4, 4);
+
+      // 611.0 MHz center reference
+      if (f0 <= 611 && f1 >= 611) {
+        const x611 = padL + ((611 - f0) / (f1 - f0)) * pw;
+        ctx.strokeStyle = "rgba(50, 232, 117, 0.5)";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(x611, padT); ctx.lineTo(x611, padT + ph); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#32e875"; ctx.font = "10px ui-monospace, monospace";
+        ctx.fillText("611.0 MHz", x611 + 4, padT + 11);
+      }
+
+      ctx.fillStyle = "#7d8690"; ctx.font = "10.5px ui-monospace, monospace";
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (i / 4) * ph;
+        ctx.fillText(`${(yMax - (i / 4) * (yMax - yMin)).toFixed(1)} dB`, 3, y + 3.5);
+      }
+      for (let i = 0; i <= 4; i++) {
+        const x = padL + (i / 4) * pw;
+        const fmhz = f0 + (i / 4) * (f1 - f0);
+        ctx.fillText(fmhz.toFixed(2), Math.min(w - padR - 42, Math.max(padL, x - 16)), h - 7);
+      }
+
+      // Phosphor green spectrum trace
+      ctx.strokeStyle = "#32e875";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < psd.length; i++) {
+        const x = padL + (i / (psd.length - 1)) * pw;
+        const y = padT + (1 - (psd[i] - yMin) / (yMax - yMin)) * ph;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      if (specHoverIdx !== null && specHoverIdx >= 0 && specHoverIdx < psd.length) {
+        const frac = specHoverIdx / (psd.length - 1);
+        const freq = f0 + frac * (f1 - f0);
+        const val = psd[specHoverIdx];
+        const x = padL + frac * pw;
+        const y = padT + (1 - (val - yMin) / (yMax - yMin)) * ph;
+        ctx.strokeStyle = "rgba(232, 237, 240, 0.45)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#ffb000";
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+        el("specHover").textContent = `MKR2: ${freq.toFixed(4)} MHz  |  LVL ${val.toFixed(2)} dB`;
+      }
+    }
+
+    function drawWaterfall(rows, times, f0, f1) {
+      const c = el("wfCanvas");
+      const { ctx, w, h } = setupCanvas(c);
+      ctx.clearRect(0, 0, w, h);
+      if (!rows || !rows.length) return;
+
+      const padL = 44, padR = 48, padT = 10, padB = 26;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      const nR = rows.length, nC = rows[0].length;
+      const flat = rows.flat().slice().sort((a, b) => a - b);
+      const vMin = flat[Math.floor(flat.length * 0.15)] - 0.5;
+      const vMax = Math.max(flat[Math.floor(flat.length * 0.99)], vMin + 4);
+
+      const img = ctx.createImageData(nC, nR);
+      for (let r = 0; r < nR; r++) {
+        const src = rows[nR - 1 - r];
+        for (let cI = 0; cI < nC; cI++) {
+          const [cr, cg, cb] = rfColor((src[cI] - vMin) / (vMax - vMin));
+          const p = (r * nC + cI) * 4;
+          img.data[p] = cr; img.data[p + 1] = cg; img.data[p + 2] = cb; img.data[p + 3] = 255;
+        }
+      }
+      const off = document.createElement("canvas");
+      off.width = nC; off.height = nR;
+      off.getContext("2d").putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off, padL, padT, pw, ph);
+      ctx.strokeStyle = "#262c33";
+      ctx.strokeRect(padL, padT, pw, ph);
+
+      ctx.fillStyle = "#7d8690"; ctx.font = "10px ui-monospace, monospace";
+      if (times && times.length) {
+        ctx.fillText(shortClock(times[times.length - 1], false), 3, padT + 9);
+        ctx.fillText(shortClock(times[0], false), 3, padT + ph - 1);
+      }
+
+      if (f1 > f0) {
+        for (let i = 0; i <= 4; i++) {
+          const x = padL + (i / 4) * pw;
+          const fmhz = f0 + (i / 4) * (f1 - f0);
+          ctx.fillText(fmhz.toFixed(2), Math.min(padL + pw - 34, Math.max(padL, x - 14)), h - 7);
+        }
+      }
+
+      const cbX = padL + pw + 7, cbW = 9;
+      for (let y = 0; y < ph; y++) {
+        const t = 1 - y / Math.max(ph - 1, 1);
+        const [cr, cg, cb] = rfColor(t);
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.fillRect(cbX, padT + y, cbW, 1.5);
+      }
+      ctx.strokeStyle = "#262c33";
+      ctx.strokeRect(cbX, padT, cbW, ph);
+      ctx.fillStyle = "#7d8690";
+      ctx.fillText(`${vMax.toFixed(0)}`, cbX + cbW + 4, padT + 8);
+      ctx.fillText(`${((vMin + vMax) / 2).toFixed(0)}`, cbX + cbW + 4, padT + ph / 2 + 3);
+      ctx.fillText(`${vMin.toFixed(0)}`, cbX + cbW + 4, padT + ph - 1);
+    }
+
+    function updateReadouts() {
+      if (!lastLive) return;
+      const L = lastLive.latest || {};
+      const M = L.metrics || {};
+      const meta = lastLive.meta || {};
+      const pts = (lastHist && lastHist.points) ? lastHist.points : [];
+      const vals = pts.map((p) => p[metricKey]);
+      const sigma = calcNoiseSigma(vals);
+      const detName = metricKey === "med" ? "MED" : metricKey === "trim" ? "TRIM" : "AVG";
+
+      if (refPoint && M[metricKey] !== undefined) {
+        const dRef = M[metricKey] - getRefOffset();
+        const snr = sigma && sigma > 1e-6 ? ` | ${(dRef / sigma).toFixed(1)}σ` : "";
+        el("mMedLabel").textContent = `Δ CONTINUUM (${detName} vs REF)`;
+        el("mMed").textContent = `${dRef >= 0 ? "+" : ""}${dRef.toFixed(2)} dB`;
+        el("mTrim").textContent = `ABS ${M[metricKey].toFixed(2)} dB · REF ${shortClock(refPoint.ts, false)}${snr}`;
+      } else {
+        el("mMedLabel").textContent = `CONTINUUM FLOOR (${detName})`;
+        el("mMed").textContent = M[metricKey] !== undefined ? `${M[metricKey].toFixed(2)} dB` : "--";
+        el("mTrim").textContent = M.trim !== undefined ? `TRIM: ${M.trim.toFixed(2)} dB` : "TRIM: --";
+      }
+
+      if (sigma !== null) {
+        el("mSigma").textContent = `${sigma.toFixed(3)} / ${(sigma * 3).toFixed(2)} dB`;
+      } else {
+        el("mSigma").textContent = "--";
+      }
+      el("mPeakInline").textContent =
+        M.peak !== undefined && M.peak_mhz !== undefined
+          ? `PK: ${M.peak.toFixed(1)} dB @ ${M.peak_mhz.toFixed(3)} MHz`
+          : "PK: --";
+
+      el("mElapsed").textContent = fmtDuration(L.elapsed_s);
+      el("mSlices").textContent = `${L.slice_count || 0} INTEGRATIONS`;
+      el("mInt").textContent = `${meta.interval_s || "--"}s / ${meta.bin_khz || "--"}kHz`;
+      el("mSize").textContent = `${meta.size_kb || 0} KB (${lastLive.disk.mb_per_hr || 0} MB/h)`;
+    }
+
+    function redrawAll() {
+      updateReadouts();
+      if (lastHist) drawDrift(lastHist.points);
+      if (lastLive) {
+        const L = lastLive.latest || {};
+        const meta = lastLive.meta || {};
+        drawSpectrum(L.psd_db, meta.freq_start_mhz, meta.freq_end_mhz);
+        drawWaterfall(lastLive.wf_rows, lastLive.wf_times, meta.freq_start_mhz, meta.freq_end_mhz);
+      }
+    }
+
+    async function refreshFiles() {
+      const res = await fetch("/api/files", { cache: "no-store" });
+      const data = await res.json();
+      updateHealthBadges(data.rpi, data.disk);
+      const sel = el("fileSel");
+      const prev = selectedFile;
+      sel.innerHTML = "";
+      if (!data.files.length) {
+        const o = document.createElement("option");
+        o.value = ""; o.textContent = "(no .csv in captures/)";
+        sel.appendChild(o);
+        selectedFile = "";
+        const rec = el("recBadge");
+        rec.textContent = data.rtl_power_running ? "PROC: INIT" : "PROC: STOP";
+        rec.className = data.rtl_power_running ? "led warn" : "led";
+        return;
+      }
+      for (const f of data.files) {
+        const o = document.createElement("option");
+        o.value = f.name;
+        o.textContent = `${f.active ? "[LIVE] " : ""}${f.name} (${f.size_kb} KB)`;
+        sel.appendChild(o);
+      }
+      if (prev && data.files.some((f) => f.name === prev)) selectedFile = prev;
+      else selectedFile = data.files[0].name;
+      sel.value = selectedFile;
+      refPoint = refByFile[selectedFile] || null;
+      updateRefUi();
+      el("csvLink").href = `/api/export.csv?file=${encodeURIComponent(selectedFile)}`;
+    }
+
+    async function refreshData() {
+      if (!selectedFile) return;
+      try {
+        const [liveRes, histRes] = await Promise.all([
+          fetch(`/api/live?file=${encodeURIComponent(selectedFile)}`, { cache: "no-store" }),
+          fetch(`/api/history?file=${encodeURIComponent(selectedFile)}&window_s=${windowS}`, { cache: "no-store" }),
+        ]);
+        if (!liveRes.ok || !histRes.ok) return;
+        lastLive = await liveRes.json();
+        lastHist = await histRes.json();
+        const L = lastLive.latest || {};
+        const M = L.metrics || {};
+        const meta = lastLive.meta || {};
+
+        const rec = el("recBadge");
+        const age = lastLive.file_age_s !== undefined ? ` ${lastLive.file_age_s}s` : "";
+        if (lastLive.status === "live") { rec.textContent = `PROC: LIVE${age}`; rec.className = "led ok"; }
+        else if (lastLive.status === "waiting") { rec.textContent = `PROC: INT${age}`; rec.className = "led warn"; }
+        else if (lastLive.status === "stale") { rec.textContent = `PROC: STALE${age}`; rec.className = "led err"; }
+        else { rec.textContent = "PROC: STOP"; rec.className = "led"; }
+
+        updateHealthBadges(lastLive.rpi, lastLive.disk);
+
+        const banner = el("errBanner");
+        if (lastLive.error) { banner.textContent = `ALERT // ${lastLive.error}`; banner.className = "banner show"; }
+        else { banner.className = "banner"; }
+
+        el("specSub").textContent = `${meta.freq_start_mhz || "--"}–${meta.freq_end_mhz || "--"} MHz | ${meta.num_bins || 0} BINS`;
+        el("wfSub").textContent = `${(lastLive.wf_rows || []).length} LINES`;
+
+        redrawAll();
+      } catch (e) {
+        el("errBanner").textContent = "ALERT // Error de conexión con solar_611/web.py";
+        el("errBanner").className = "banner show";
+      }
+    }
+
+    function nearestDriftIdx(clientX) {
+      if (!driftLayout) return null;
+      const rect = el("driftCanvas").getBoundingClientRect();
+      const x = clientX - rect.left;
+      const frac = Math.max(0, Math.min(1, (x - driftLayout.padL) / driftLayout.pw));
+      const targetT = driftLayout.xMin + frac * (driftLayout.xMax - driftLayout.xMin);
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < driftLayout.points.length; i++) {
+        const d = Math.abs(driftLayout.points[i].t - targetT);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    }
+    el("driftCanvas").addEventListener("pointermove", (ev) => {
+      const idx = nearestDriftIdx(ev.clientX);
+      if (idx === null) return;
+      driftHoverIdx = idx;
+      drawDrift(driftLayout.points);
+    });
+    el("driftCanvas").addEventListener("pointerdown", (ev) => {
+      const idx = nearestDriftIdx(ev.clientX);
+      if (idx === null) return;
+      if (pickingRef) {
+        const p = driftLayout.points[idx];
+        refPoint = { ts: p.ts, t: p.t, med: p.med, trim: p.trim, raw: p.raw };
+        pickingRef = false;
+        saveConfig();
+        updateRefUi();
+        redrawAll();
+        return;
+      }
+      driftHoverIdx = idx;
+      drawDrift(driftLayout.points);
+    });
+    el("driftCanvas").addEventListener("pointerleave", () => {
+      driftHoverIdx = null;
+      if (lastHist) drawDrift(lastHist.points);
+    });
+
+    function handleSpecPointer(clientX) {
+      if (!specLayout) return;
+      const rect = el("specCanvas").getBoundingClientRect();
+      const x = clientX - rect.left;
+      const frac = Math.max(0, Math.min(1, (x - specLayout.padL) / specLayout.pw));
+      specHoverIdx = Math.round(frac * (specLayout.psd.length - 1));
+      drawSpectrum(specLayout.psd, specLayout.f0, specLayout.f1);
+    }
+    el("specCanvas").addEventListener("pointermove", (ev) => handleSpecPointer(ev.clientX));
+    el("specCanvas").addEventListener("pointerdown", (ev) => handleSpecPointer(ev.clientX));
+    el("specCanvas").addEventListener("pointerleave", () => {
+      specHoverIdx = null;
+      if (lastLive) {
+        const meta = lastLive.meta || {};
+        drawSpectrum((lastLive.latest || {}).psd_db, meta.freq_start_mhz, meta.freq_end_mhz);
+      }
+    });
+
+    el("fileSel").onchange = () => {
+      selectedFile = el("fileSel").value;
+      refPoint = refByFile[selectedFile] || null;
+      pickingRef = false;
+      saveConfig();
+      updateRefUi();
+      el("csvLink").href = `/api/export.csv?file=${encodeURIComponent(selectedFile)}`;
+      refreshData();
+    };
+
+    el("winBtns").onclick = (ev) => {
+      if (ev.target.tagName !== "BUTTON") return;
+      windowS = Number(ev.target.dataset.win);
+      syncControlButtons();
+      saveConfig();
+      refreshData();
+    };
+
+    el("metricBtns").onclick = (ev) => {
+      const btn = ev.target;
+      if (btn.tagName !== "BUTTON") return;
+      if (btn.dataset.m) {
+        metricKey = btn.dataset.m;
+        syncControlButtons();
+        saveConfig();
+        redrawAll();
+      }
+    };
+
+    el("smoothBtn").onclick = () => {
+      showSmooth = !showSmooth;
+      syncControlButtons();
+      saveConfig();
+      redrawAll();
+    };
+
+    el("refBtn").onclick = () => {
+      pickingRef = !pickingRef;
+      updateRefUi();
+    };
+
+    el("clrRefBtn").onclick = () => {
+      refPoint = null;
+      pickingRef = false;
+      saveConfig();
+      updateRefUi();
+      redrawAll();
+    };
+
+    el("helpBtn").onclick = () => {
+      const hp = el("helpPanel");
+      hp.open = !hp.open;
+      el("helpBtn").classList.toggle("active", hp.open);
+      saveConfig();
+      if (hp.open) hp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    el("helpPanel").addEventListener("toggle", () => {
+      el("helpBtn").classList.toggle("active", el("helpPanel").open);
+      saveConfig();
+    });
+
+    window.addEventListener("resize", () => redrawAll());
+
+    (async () => {
+      loadConfig();
+      await refreshFiles();
+      await refreshData();
+      setInterval(refreshData, 2500);
+      setInterval(refreshFiles, 10000);
+    })();
+  </script>
+</body>
+</html>
