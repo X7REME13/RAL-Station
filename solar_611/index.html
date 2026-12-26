@@ -408,6 +408,7 @@
         <button data-m="trim" title="Promedio lineal recortado 10%-90%">TRIM</button>
         <button data-m="raw" title="Promedio lineal total">AVG</button>
         <button id="smoothBtn" class="active" title="Tendencia móvil suavizada">AVG-TREND</button>
+        <button id="dcBtn" class="active" title="Interpolar los 3 bins centrales del pico DC del SDR">DC-NOTCH</button>
         <button id="refBtn" title="Elegí un instante en CH1 para fijar 0.00 dB">SET REF</button>
         <button id="clrRefBtn" style="display:none;" title="Quitar referencia 0 dB">CLR REF</button>
         <button id="helpBtn" class="help-btn">[?] GUÍA</button>
@@ -493,6 +494,7 @@
           <h3>02 // Detectores, REF (0 dB) y Piso de Ruido (σ)</h3>
           <ul>
             <li><strong>MED / TRIM / AVG:</strong> <code>MED</code> (mediana) ignora picos angostos de RFI; <code>TRIM</code> promedia el 80% central en potencia lineal; <code>AVG</code> promedia toda la banda (sensible a RFI). <code>AVG-TREND</code> superpone la tendencia móvil suavizada.</li>
+            <li><strong>DC-NOTCH (activo por defecto):</strong> interpola los 3 bins centrales del pico DC propio del RTL-SDR (en 611.000 MHz) usando los vecinos limpios, evitando que el pico DC tape el espectro, la cascada y el indicador <code>PK</code>. No modifica el CSV guardado.</li>
             <li><strong>SET REF (cero en un instante):</strong> apretá <code>SET REF</code> y hacé clic/tocá un punto en <strong>CH1</strong> (por ej. cielo frío antes del tránsito). Ese instante pasa a ser <code>0.00 dB</code> y toda la curva muestra <code>Δ dB</code> relativo (ideal para medir altura del tránsito o escalón cielo/piso). Usá <code>CLR REF</code> para volver a dB absolutos.</li>
             <li><strong>NOISE FLOOR (σ / 3σ):</strong> estima el ruido blanco punto a punto del radiómetro usando diferencias consecutivas (inmune a derivas lentas). Una señal solar real debe superar claramente <strong>3σ</strong> (ej. si <code>σ = 0,03 dB</code>, el umbral mínimo detectable es <code>~0,09 dB</code>).</li>
           </ul>
@@ -535,6 +537,7 @@
     let windowS = 3600;
     let metricKey = "med";
     let showSmooth = true;
+    let dcFilter = true;
     let pickingRef = false;
     let refPoint = null; // { ts, t, med, trim, raw }
     let refByFile = {};
@@ -550,6 +553,7 @@
           windowS,
           metricKey,
           showSmooth,
+          dcFilter,
           refByFile,
           helpOpen: Boolean(el("helpPanel").open),
         };
@@ -568,6 +572,7 @@
         }
         if (["med", "trim", "raw"].includes(cfg.metricKey)) metricKey = cfg.metricKey;
         if (typeof cfg.showSmooth === "boolean") showSmooth = cfg.showSmooth;
+        if (typeof cfg.dcFilter === "boolean") dcFilter = cfg.dcFilter;
         if (cfg.refByFile && typeof cfg.refByFile === "object") refByFile = cfg.refByFile;
         if (typeof cfg.helpOpen === "boolean") {
           el("helpPanel").open = cfg.helpOpen;
@@ -585,6 +590,7 @@
         b.classList.toggle("active", b.dataset.m === metricKey);
       }
       el("smoothBtn").classList.toggle("active", showSmooth);
+      el("dcBtn").classList.toggle("active", dcFilter);
     }
 
     let lastLive = null;
@@ -1061,9 +1067,10 @@
     async function refreshData() {
       if (!selectedFile) return;
       try {
+        const dcQ = dcFilter ? "1" : "0";
         const [liveRes, histRes] = await Promise.all([
-          fetch(`/api/live?file=${encodeURIComponent(selectedFile)}`, { cache: "no-store" }),
-          fetch(`/api/history?file=${encodeURIComponent(selectedFile)}&window_s=${windowS}`, { cache: "no-store" }),
+          fetch(`/api/live?file=${encodeURIComponent(selectedFile)}&dc_filter=${dcQ}`, { cache: "no-store" }),
+          fetch(`/api/history?file=${encodeURIComponent(selectedFile)}&window_s=${windowS}&dc_filter=${dcQ}`, { cache: "no-store" }),
         ]);
         if (!liveRes.ok || !histRes.ok) return;
         lastLive = await liveRes.json();
@@ -1186,6 +1193,13 @@
       syncControlButtons();
       saveConfig();
       redrawAll();
+    };
+
+    el("dcBtn").onclick = () => {
+      dcFilter = !dcFilter;
+      syncControlButtons();
+      saveConfig();
+      refreshData();
     };
 
     el("refBtn").onclick = () => {

@@ -30,6 +30,29 @@ DEFAULT_WF_ROWS = 60
 MAX_WF_BINS = 256
 
 
+def _remove_dc_spike(vals: np.ndarray, half_width: int = 1) -> np.ndarray:
+    """Interpolate across the center DC bin (+/- half_width) of an rtl_power hop.
+
+    With a Hamming window, the RTL2832U DC offset spreads into exactly 3 bins
+    centered at N // 2. Replacing them with linear interpolation between the
+    adjacent clean bins removes the +6 dB artifact without altering the CSV.
+    """
+    n = vals.size
+    c = n // 2
+    lo = c - half_width
+    hi = c + half_width
+    if n < 16 or lo <= 0 or hi >= n - 1:
+        return vals
+    out = vals.copy()
+    left = float(out[lo - 1])
+    right = float(out[hi + 1])
+    span = (hi - lo) + 2
+    for idx in range(lo, hi + 1):
+        frac = (idx - (lo - 1)) / span
+        out[idx] = left + frac * (right - left)
+    return out
+
+
 def _downsample_bins(arr: np.ndarray, max_bins: int = MAX_WF_BINS) -> np.ndarray:
     """Downsample 1D dB array to at most max_bins via block-mean for fast rendering."""
     n = arr.size
@@ -109,8 +132,9 @@ def _summarize_spectrum(
 class RtlPowerCsvCache:
     """Incremental parser and cache for a single rtl_power CSV file."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, dc_filter: bool = True) -> None:
         self.path = path
+        self.dc_filter = dc_filter
         self.offset: int = 0
         self.size: int = -1
         self.mtime_ns: int = -1
@@ -151,7 +175,10 @@ class RtlPowerCsvCache:
         hz_low = segs[0][0]
         hz_high = segs[-1][1]
         hz_step = segs[0][2]
-        bins = np.concatenate([s[3] for s in segs])
+        if self.dc_filter:
+            bins = np.concatenate([_remove_dc_spike(s[3]) for s in segs])
+        else:
+            bins = np.concatenate([s[3] for s in segs])
         if self.t0_epoch is None:
             self.t0_epoch = self._pending_epoch
         pt, wf_row = _summarize_spectrum(
@@ -368,12 +395,12 @@ class SolarWebApp:
                 return p
         raise FileNotFoundError(f"CSV file not found: {name}")
 
-    def _get_cache(self, path: Path) -> RtlPowerCsvCache:
-        key = str(path)
+    def _get_cache(self, path: Path, dc_filter: bool = True) -> RtlPowerCsvCache:
+        key = f"{path}|dc={int(dc_filter)}"
         with self._lock:
             cache = self._caches.get(key)
             if cache is None:
-                cache = RtlPowerCsvCache(path)
+                cache = RtlPowerCsvCache(path, dc_filter=dc_filter)
                 self._caches[key] = cache
             cache.refresh()
             return cache
@@ -397,9 +424,14 @@ class SolarWebApp:
             )
         return out
 
-    def get_live(self, name: str | None, wf_rows: int = DEFAULT_WF_ROWS) -> dict[str, object]:
+    def get_live(
+        self,
+        name: str | None,
+        wf_rows: int = DEFAULT_WF_ROWS,
+        dc_filter: bool = True,
+    ) -> dict[str, object]:
         path = self._resolve_file(name)
-        cache = self._get_cache(path)
+        cache = self._get_cache(path, dc_filter=dc_filter)
         st = path.stat()
         age_s = round(max(0.0, time.time() - st.st_mtime), 1)
         rtl_running = self.health.is_rtl_power_running()
@@ -469,9 +501,10 @@ class SolarWebApp:
         name: str | None,
         window_s: float = 3600.0,
         max_points: int = 600,
+        dc_filter: bool = True,
     ) -> dict[str, object]:
         path = self._resolve_file(name)
-        cache = self._get_cache(path)
+        cache = self._get_cache(path, dc_filter=dc_filter)
         pts = cache.points
         total_rows = len(pts)
         if total_rows > 0 and window_s > 0:
@@ -533,16 +566,23 @@ def make_handler(app: SolarWebApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             try:
+                dc_param = qs.get("dc_filter", ["1"])[0]
+                dc_filter = dc_param not in ("0", "false", "False", "no")
                 if parsed.path == "/api/live":
                     wf_rows = int(qs.get("wf_rows", [str(DEFAULT_WF_ROWS)])[0])
-                    self._send_json(HTTPStatus.OK, app.get_live(fname, wf_rows=wf_rows))
+                    self._send_json(
+                        HTTPStatus.OK,
+                        app.get_live(fname, wf_rows=wf_rows, dc_filter=dc_filter),
+                    )
                     return
                 if parsed.path == "/api/history":
                     window_s = float(qs.get("window_s", ["3600"])[0])
                     max_pts = int(qs.get("max_points", ["600"])[0])
                     self._send_json(
                         HTTPStatus.OK,
-                        app.get_history(fname, window_s=window_s, max_points=max_pts),
+                        app.get_history(
+                            fname, window_s=window_s, max_points=max_pts, dc_filter=dc_filter
+                        ),
                     )
                     return
                 if parsed.path == "/api/export.csv":
